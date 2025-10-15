@@ -1,0 +1,1200 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>양안 영상 컨트롤 플랫폼 (EV -1~+1 / Luma·Dim / Temporal / Sharpen / VR)</title>
+<style>
+  html, body { margin:0; height:100%; background:#0b0b0b; color:#eaeaea; font-family: system-ui, -apple-system, Segoe UI, Roboto, 'Noto Sans KR', sans-serif; }
+  #topbar { position: fixed; inset: 0 auto auto 0; z-index: 5; background: rgba(14,14,14,0.92); border-right: 1px solid #333; width: 520px; max-height: 100vh; overflow-y: auto; padding: 14px 14px 20px; }
+  #topbar h2 { font-size: 16px; margin: 6px 0 10px; }
+  #topbar h3 { font-size: 14px; margin: 8px 0 8px; }
+  #topbar .section { padding: 10px 0 12px; border-bottom: 1px solid #2a2a2a; }
+  #topbar .section:last-child { border-bottom: 0; }
+  #topbar label { display:block; font-size: 12px; margin: 6px 0 2px; }
+  #topbar input[type="range"], #topbar select, #topbar input[type="file"], #topbar input[type="color"], #topbar input[type="number"] { width:100%; }
+  #topbar select, #topbar input[type="color"], #topbar input[type="number"] { padding:6px; background:#121212; color:#ddd; border:1px solid #333; border-radius:8px; }
+  #topbar input[type="checkbox"] { margin-right: 6px; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .inline { display:flex; align-items:center; gap: 8px; }
+  .label-inline { display:flex; justify-content: space-between; align-items:center; gap: 8px; }
+  button.flat { appearance: none; border:1px solid #3a3a3a; background:#161616; color:#ddd; padding: 8px 10px; border-radius: 10px; cursor: pointer; }
+  button.flat:hover { background:#1e1e1e; }
+  small.note { color:#aaa; font-size: 12px; }
+  output { color:#9ad; margin-left: 6px; font-weight: 600; }
+  .status { font-size: 12px; color:#ccc; }
+  .good { color:#84fba4; }
+  .bad  { color:#ff7b7b; }
+  .muted { color:#888; }
+  .disabled-area { opacity: 0.45; pointer-events: none; filter: grayscale(0.2); }
+
+  #canvas-wrap { position: fixed; inset: 0 0 0 520px; background:#000; }
+  #canvas-wrap canvas { width:100% !important; height:100% !important; display:block; touch-action:none; }
+  #hud { position: fixed; right: 10px; top: 10px; z-index: 6; padding: 8px 10px; border-radius: 10px; background: rgba(20,20,24,0.65); border: 1px solid rgba(255,255,255,0.1); font-size: 12px; }
+  #hud .led { display:inline-block; width:10px; height:10px; border-radius:50%; margin-left:6px; background:#555; box-shadow: 0 0 6px rgba(0,0,0,0.6); vertical-align: middle; }
+  .splitHint {position: fixed; right:10px; bottom:10px; z-index:5; color:#999; font-size:12px;}
+  #fatal { position:fixed; left:50%; transform:translateX(-50%); bottom:10px; background:#2b0f0f; color:#fff; padding:8px 12px; border-radius:10px; border:1px solid #ff5a5a; font-size:12px; z-index:10; display:none; max-width:80vw; }
+
+  #vrFab { position: fixed; right: 16px; bottom: 16px; z-index: 7; background: rgba(40,40,48,0.85); border:1px solid #4a4a4a; color:#eaeaea; padding: 10px 12px; border-radius: 12px; cursor:pointer; backdrop-filter: blur(4px); }
+  #vrFab.hidden { display:none; }
+
+  .swatch { width:28px; height:20px; border-radius:4px; border:1px solid #2a2a2a; cursor:pointer; display:inline-block; margin-right:8px; box-shadow: inset 0 -2px 0 rgba(0,0,0,0.35); }
+  .swatch.selected { outline:2px solid #9ad; transform:translateY(-1px); }
+
+  .refs-list, .depth-list { margin-top:8px; display:flex; flex-direction:column; gap:6px; max-height:160px; overflow:auto; padding-right:6px; }
+  .refs-item, .depth-item { display:flex; align-items:center; gap:8px; background:#0f0f0f; padding:6px; border-radius:8px; border:1px solid #222; font-size:13px; }
+  .refs-thumb, .depth-thumb { width:56px; height:40px; background:#222; border-radius:6px; border:1px solid #333; object-fit:cover; }
+
+  .refs-buttons { display:flex; gap:6px; margin-left:auto; }
+
+  @media (max-width: 980px) { #topbar { width: 100vw; inset: 0 0 auto 0; } #canvas-wrap { inset: 520px 0 0 0; } }
+</style>
+<link rel="icon" href="data:,">
+</head>
+<body>
+<div id="topbar">
+  <h2>양안 영상 컨트롤 플랫폼</h2>
+
+  <!-- 소스 -->
+  <div class="section">
+    <h3>소스 (이미지/비디오)</h3>
+    <div class="row">
+      <div>
+        <label>좌안 파일</label>
+        <input id="leftFile" type="file" accept="image/*,video/*">
+        <div id="leftStatus" class="status"></div>
+      </div>
+      <div>
+        <label>우안 파일</label>
+        <input id="rightFile" type="file" accept="image/*,video/*">
+        <div id="rightStatus" class="status"></div>
+      </div>
+    </div>
+    <label>좌/우 공용 파일</label>
+    <input id="bothFile" type="file" accept="image/*,video/*">
+    <div id="bothStatus" class="status"></div>
+    <div class="inline" style="margin-top:8px; gap:8px;">
+      <button id="leftCopyR" class="flat" type="button">우안→좌안 복사</button>
+      <button id="rightCopyL" class="flat" type="button">좌안→우안 복사</button>
+      <button id="swapTex" class="flat" type="button">좌/우 교환</button>
+    </div>
+
+    <!-- 일반 참조 파일 (원래 참조) -->
+    <label style="margin-top:8px;">참조 파일 (여러개 업로드 가능)</label>
+    <input id="refsFile" type="file" accept="image/*,video/*" multiple>
+    <div id="refsList" class="refs-list"></div>
+    <small class="note">참조 파일은 좌/우/공용으로 적용 가능합니다.</small>
+  </div>
+
+  <!-- 재생 & 오디오 -->
+  <div class="section">
+    <h3>재생 & 오디오</h3>
+    <div class="inline" style="gap:8px; flex-wrap:wrap;">
+      <button id="playBoth" class="flat" type="button">양안 재생</button>
+      <button id="pauseBoth" class="flat" type="button">일시정지</button>
+      <button id="playL" class="flat" type="button">좌안만 재생</button>
+      <button id="playR" class="flat" type="button">우안만 재생</button>
+    </div>
+    <div class="row" style="margin-top:8px;">
+      <div>
+        <label>오디오 소스</label>
+        <select id="audioSource">
+          <option value="auto">자동(공용/가용 우선)</option>
+          <option value="left">좌안</option>
+          <option value="right">우안</option>
+        </select>
+      </div>
+      <div>
+        <label>볼륨</label>
+        <div class="label-inline">
+          <input id="audioVolume" type="range" min="0" max="1" step="0.01" value="1">
+          <output id="audioVolumeOut">1.00</output>
+        </div>
+      </div>
+    </div>
+    <div class="inline" style="gap:8px; margin-top:6px;">
+      <button id="audioEnable" class="flat" type="button">오디오 켜기</button>
+      <button id="audioDisable" class="flat" type="button">오디오 끄기</button>
+    </div>
+  </div>
+
+  <!-- 채움: 좌/우 팔레트 및 불투명도 분리 -->
+  <div class="section">
+    <h3>채움 팔레트 (좌 / 우 개별)</h3>
+    <div class="row">
+      <div>
+        <label>좌안 팔레트 색</label>
+        <div id="swatchesL" style="margin-top:6px;"></div>
+        <div style="margin-top:8px;">
+          <input id="paletteColorL" type="color" value="#9ad3ff">
+        </div>
+        <div style="margin-top:8px;">
+          <label>좌안 채움 세기</label>
+          <div class="label-inline"><input id="paletteOpacityL" type="range" min="0" max="1" step="0.01" value="0.25"><output id="paletteOpacityOutL">0.25</output></div>
+        </div>
+      </div>
+      <div>
+        <label>우안 팔레트 색</label>
+        <div id="swatchesR" style="margin-top:6px;"></div>
+        <div style="margin-top:8px;">
+          <input id="paletteColorR" type="color" value="#ffb86b">
+        </div>
+        <div style="margin-top:8px;">
+          <label>우안 채움 세기</label>
+          <div class="label-inline"><input id="paletteOpacityR" type="range" min="0" max="1" step="0.01" value="0.25"><output id="paletteOpacityOutR">0.25</output></div>
+        </div>
+      </div>
+    </div>
+    <div class="inline" style="margin-top:8px; gap:8px;">
+      <button id="clearFillBoth" class="flat" type="button">좌/우 채움 제거</button>
+      <small class="note">좌우 각각 색과 불투명도를 따로 설정할 수 있습니다.</small>
+    </div>
+  </div>
+
+  <!-- Depth 참조 업로드 분리: 이미지용 / 비디오용 (각각 다중 업로드 가능) -->
+  <div class="section">
+    <h3>Depth 레퍼런스 업로드</h3>
+    <div class="row">
+      <div>
+        <label>Depth 이미지 업로드 (여러개)</label>
+        <input id="depthImageFiles" type="file" accept="image/*" multiple>
+        <div id="depthImageList" class="depth-list"></div>
+      </div>
+      <div>
+        <label>Depth 비디오 업로드 (여러개)</label>
+        <input id="depthVideoFiles" type="file" accept="video/*" multiple>
+        <div id="depthVideoList" class="depth-list"></div>
+      </div>
+    </div>
+    <div style="margin-top:8px;">
+      <label>좌안 Depth 시각화 강도</label>
+      <div class="label-inline"><input id="depthMixL" type="range" min="0" max="1" step="0.01" value="0"><output id="depthMixOutL">0.00</output></div>
+    </div>
+    <div style="margin-top:8px;">
+      <label>우안 Depth 시각화 강도</label>
+      <div class="label-inline"><input id="depthMixR" type="range" min="0" max="1" step="0.01" value="0"><output id="depthMixOutR">0.00</output></div>
+    </div>
+    <small class="note">업로드한 Depth 이미지를 좌/우 Depth 레퍼런스로 각각 적용할 수 있습니다. (시각화를 위해 셰이더에서 grayscale로 혼합)</small>
+  </div>
+
+  <!-- (기존) 스케일, EV, VR 등 이후 섹션들은 그대로 유지 -->
+  <div class="section">
+    <h3>스케일 모드</h3>
+    <div class="row">
+      <div>
+        <label>모드</label>
+        <select id="scaleMode">
+          <option value="independent">독립</option>
+          <option value="mirror">미러</option>
+          <option value="syncL">동기 L→R</option>
+          <option value="syncR">동기 R→L</option>
+        </select>
+      </div>
+      <div class="muted">좌/우 확대축소·정렬</div>
+    </div>
+
+    <div id="mirrorRow" class="row" style="display:none; margin-top:6px;">
+      <div>
+        <label>기준(%)</label>
+        <div class="label-inline"><input id="mirrorBase" type="range" min="-50" max="50" step="0.1" value="0"><output id="mirrorBaseOut">0%</output></div>
+      </div>
+      <div>
+        <label>델타(±%)</label>
+        <div class="label-inline"><input id="mirrorDelta" type="range" min="-50" max="50" step="0.1" value="0"><output id="mirrorDeltaOut">+0.0%</output></div>
+      </div>
+    </div>
+
+    <div id="syncRow" class="row" style="display:none; margin-top:6px;">
+      <div>
+        <label id="syncLabel">보정(상대)(%)</label>
+        <div class="label-inline"><input id="syncAdjust" type="range" min="-50" max="50" step="0.1" value="0"><output id="syncAdjustOut">0.0%</output></div>
+      </div>
+      <div class="muted">L/R 중 한쪽 기준으로 상대 보정</div>
+    </div>
+
+    <div id="independentPanel" style="margin-top:6px;">
+      <div class="row">
+        <div>
+          <label>좌안 스케일(메인)</label>
+          <div class="label-inline"><input id="lScaleMain" type="range" min="-50" max="50" step="1" value="0"><output id="lScaleMainOut">0%</output></div>
+        </div>
+        <div>
+          <label>좌안 미세(%)</label>
+          <div class="label-inline"><input id="lScaleSub" type="range" min="-10" max="10" step="0.1" value="0"><output id="lScaleSubOut">0.0%</output></div>
+        </div>
+      </div>
+      <div class="row" style="margin-top:6px;">
+        <div>
+          <label>우안 스케일(메인)</label>
+          <div class="label-inline"><input id="rScaleMain" type="range" min="-50" max="50" step="1" value="0"><output id="rScaleMainOut">0%</output></div>
+        </div>
+        <div>
+          <label>우안 미세(%)</label>
+          <div class="label-inline"><input id="rScaleSub" type="range" min="-10" max="10" step="0.1" value="0"><output id="rScaleSubOut">0.0%</output></div>
+        </div>
+      </div>
+
+      <div class="inline" style="gap:8px; margin-top:6px;">
+        <button id="nudgeLUp" class="flat" type="button">좌 +0.5%</button>
+        <button id="nudgeLDown" class="flat" type="button">좌 −0.5%</button>
+        <button id="nudgeRUp" class="flat" type="button">우 +0.5%</button>
+        <button id="nudgeRDown" class="flat" type="button">우 −0.5%</button>
+        <button id="swapScale" class="flat" type="button">좌/우 스케일 교환</button>
+      </div>
+
+      <div class="row" style="margin-top:6px;">
+        <div class="muted">좌 합계: <strong id="lScaleTotal">0.0</strong>%</div>
+        <div class="muted">우 합계: <strong id="rScaleTotal">0.0</strong>%</div>
+      </div>
+      <div class="row" style="margin-top:6px;">
+        <div class="muted">좌 스케일: <strong id="curScaleL">1.000</strong>x</div>
+        <div class="muted">우 스케일: <strong id="curScaleR">1.000</strong>x</div>
+      </div>
+      <div class="muted">Δ(우−좌): <strong id="curScaleDelta">+0.0%</strong></div>
+    </div>
+  </div>
+
+  <!-- EV / Parallax / FlipY -->
+  <div class="section">
+    <h3>EV / Parallax / FlipY</h3>
+    <div class="row">
+      <div>
+        <label>좌안 EV</label>
+        <div class="label-inline"><input id="evL" type="range" min="-1" max="+1" step="0.05" value="0"><output id="evLOut">0.0 EV</output></div>
+      </div>
+      <div>
+        <label>우안 EV</label>
+        <div class="label-inline"><input id="evR" type="range" min="-1" max="+1" step="0.05" value="0"><output id="evROut">0.0 EV</output></div>
+      </div>
+    </div>
+    <div class="inline" style="gap:8px; margin-top:6px;">
+      <button id="evSync" class="flat" type="button">좌→우 복사</button>
+      <button id="evReset" class="flat" type="button">EV 리셋</button>
+    </div>
+    <div class="row" style="margin-top:10px;">
+      <div>
+        <label class="inline"><input id="useParallax" type="checkbox"> Parallax 사용</label>
+        <div id="parallaxRow" style="display:none;">
+          <div class="label-inline"><input id="parallaxStrength" type="range" min="-0.25" max="+0.25" step="0.005" value="0"><output id="parallaxStrengthOut">0</output></div>
+        </div>
+      </div>
+      <div>
+        <label>FlipY(비디오)</label>
+        <div class="inline"><label class="inline"><input id="flipVideoYL" type="checkbox"> 좌안</label><label class="inline" style="margin-left:10px;"><input id="flipVideoYR" type="checkbox"> 우안</label></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- VR / 카메라 -->
+  <div class="section">
+    <h3>VR / 카메라</h3>
+    <div class="row">
+      <div>
+        <label>PC 모드 거리(글로벌)</label>
+        <div class="label-inline"><input id="globalDepth" type="range" min="20" max="400" step="1" value="150"><output id="globalDepthOut">150 cm</output></div>
+      </div>
+      <div>
+        <label>FOV(°)</label>
+        <div class="label-inline"><input id="fov" type="range" min="40" max="90" step="1" value="75"><output id="fovOut">75°</output></div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:6px;">
+      <div>
+        <label>VR 배치 거리</label>
+        <div class="label-inline"><input id="vrDistance" type="range" min="50" max="400" step="1" value="150"><output id="vrDistanceOut">150 cm</output></div>
+      </div>
+      <div>
+        <label>VR 수직 오프셋</label>
+        <div class="label-inline"><input id="vrYOffset" type="range" min="-100" max="100" step="1" value="0"><output id="vrYOffsetOut">0 cm</output></div>
+      </div>
+    </div>
+    <div class="inline" style="gap:8px; margin-top:6px;">
+      <button id="enterVR" class="flat" type="button">Enter VR</button>
+      <button id="exitVR" class="flat" type="button">Exit VR</button>
+    </div>
+  </div>
+
+  <!-- 밝게/감쇠 + Temporal + Sharpen -->
+  <div class="section" id="lumaTemporalSection">
+    <h3>밝게하기(루미넌스) / Dim(감쇠) / Temporal / 선명도</h3>
+
+    <div class="row">
+      <div>
+        <label>좌안 밝게하기(루미넌스)</label>
+        <div class="label-inline"><input id="lumaL" type="range" min="0" max="2" step="0.01" value="0.6"><output id="lumaLOut">0.60</output></div>
+      </div>
+      <div>
+        <label>우안 밝게하기(루미넌스)</label>
+        <div class="label-inline"><input id="lumaR" type="range" min="0" max="2" step="0.01" value="0.6"><output id="lumaROut">0.60</output></div>
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:6px;">
+      <div>
+        <label>좌안 Dim(감쇠)</label>
+        <div class="label-inline"><input id="dimL" type="range" min="0" max="1" step="0.01" value="0"><output id="dimLOut">0.00</output></div>
+      </div>
+      <div>
+        <label>우안 Dim(감쇠)</label>
+        <div class="label-inline"><input id="dimR" type="range" min="0" max="1" step="0.01" value="0"><output id="dimROut">0.00</output></div>
+      </div>
+    </div>
+
+    <!-- Sharpen -->
+    <div class="row" style="margin-top:6px;">
+      <div>
+        <label>좌안 선명도(샤프닝)</label>
+        <div class="label-inline"><input id="sharpL" type="range" min="0" max="1" step="0.01" value="0.3"><output id="sharpLOut">0.30</output></div>
+      </div>
+      <div>
+        <label>우안 선명도(샤프닝)</label>
+        <div class="label-inline"><input id="sharpR" type="range" min="0" max="1" step="0.01" value="0.00"><output id="sharpROut">0.00</output></div>
+      </div>
+    </div>
+
+    <label class="inline" style="margin-top:8px;"><input type="checkbox" id="temporalEnable" checked> Temporal 활성화(자극/휴지 루프)</label>
+    <div class="row" style="margin-top:6px;">
+      <div>
+        <label for="stimOnSec">자극 시간(초)</label>
+        <div class="label-inline"><input type="number" id="stimOnSec" min="0" step="0.1" value="0.3" style="width:7em;"><output id="stimOnOut">0.3</output></div>
+      </div>
+      <div>
+        <label for="stimPauseSec">휴지 시간(초)</label>
+        <div class="label-inline"><input type="number" id="stimPauseSec" min="0" step="0.1" value="0.3" style="width:7em;"><output id="stimPauseOut">0.3</output></div>
+      </div>
+    </div>
+
+    <!-- Temporal 적용 대상 -->
+    <div class="row" style="margin-top:6px;">
+      <div>
+        <label class="inline"><input type="checkbox" id="temporalLeft" checked> 좌안 대상</label>
+        <label class="inline"><input type="checkbox" id="temporalAffectsBrightenL" checked> 좌안: 밝게하기에 적용</label>
+        <label class="inline"><input type="checkbox" id="temporalAffectsDimL"> 좌안: 감쇠에 적용</label>
+      </div>
+      <div>
+        <label class="inline"><input type="checkbox" id="temporalRight" checked> 우안 대상</label>
+        <label class="inline"><input type="checkbox" id="temporalAffectsBrightenR" checked> 우안: 밝게하기에 적용</label>
+        <label class="inline"><input type="checkbox" id="temporalAffectsDimR"> 우안: 감쇠에 적용</label>
+      </div>
+    </div>
+
+    <div class="inline" style="margin-top:8px; gap:10px;">
+      <button id="temporalStart" class="flat" type="button">Temporal 시작</button>
+      <button id="temporalStop" class="flat" type="button">Temporal 정지</button>
+    </div>
+    <small class="note">빠른 0.3s/0.3s 설정과 Luma 0.6 기본값으로 깜빡임 체감이 분명해집니다. 필요 시 Dim에도 체크해 자극 대비를 더 키우세요.</small>
+  </div>
+
+  <!-- 간단 애니메이션 -->
+  <div class="section">
+    <h3>간단 애니메이션(스케일 트라이앵글)</h3>
+    <div class="inline" style="gap:8px;">
+      <label class="inline"><input id="scaleAnimEnable" type="checkbox"> 활성화</label>
+      <label class="inline"><input id="scaleAnimOnVideoStart" type="checkbox"> 비디오 시작시 자동</label>
+    </div>
+    <div class="row" style="margin-top:6px;">
+      <div>
+        <label>라이즈(분)</label>
+        <div class="label-inline"><input id="scaleAnimRiseMinutes" type="range" min="0.1" max="10" step="0.1" value="3"><output id="scaleAnimRiseOut">3.0</output></div>
+      </div>
+      <div>
+        <label>홀드(분)</label>
+        <div class="label-inline"><input id="scaleAnimHoldMinutes" type="range" min="0" max="10" step="0.1" value="0"><output id="scaleAnimHoldOut">0.0</output></div>
+      </div>
+    </div>
+    <div class="inline" style="gap:8px; margin-top:6px;">
+      <button id="scaleAnimStartBtn" class="flat" type="button">애니메이션 시작</button>
+      <button id="scaleAnimStopBtn" class="flat" type="button">정지</button>
+    </div>
+    <div class="row" style="margin-top:6px;">
+      <div class="muted">L 타깃(%) = 좌안 합계, 진행 값: <strong id="animCurL">0.00</strong></div>
+      <div class="muted">R 타깃(%) = 우안 합계, 진행 값: <strong id="animCurR">0.00</strong></div>
+    </div>
+  </div>
+</div>
+
+<div id="canvas-wrap"></div>
+
+<button id="vrFab" title="Enter VR (보조)" class="flat">Enter VR</button>
+
+<div id="hud">
+  <div>Mode: <span id="hudMode">독립</span></div>
+  <div>L: <span id="hudL">1.00</span>x | R: <span id="hudR">1.00</span>x</div>
+  <div>Temporal: <span id="hudTemporal">정지</span><span id="hudLed" class="led"></span></div>
+</div>
+<div class="splitHint">PC 모드: 좌/우 반분 렌더 · VR 모드: 각 눈에 각각 렌더</div>
+<div id="fatal"></div>
+
+<script type="module">
+import * as THREE from 'https://esm.sh/three@0.159.0';
+import { OrbitControls } from 'https://esm.sh/three@0.159.0/examples/jsm/controls/OrbitControls.js';
+
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const showFatal = (msg) => { const el=$('fatal'); el.textContent='오류: '+msg; el.style.display='block'; console.error('[FATAL]', msg); };
+
+  try {
+    /* ---------- UI refs ---------- */
+    const scaleMode = $('scaleMode');
+    const mirrorRow = $('mirrorRow'), mirrorBase = $('mirrorBase'), mirrorDelta = $('mirrorDelta');
+    const mirrorBaseOut = $('mirrorBaseOut'), mirrorDeltaOut = $('mirrorDeltaOut');
+    const syncRow = $('syncRow'), syncAdjust = $('syncAdjust'), syncAdjustOut = $('syncAdjustOut'), syncLabel = $('syncLabel');
+
+    const independentPanel = $('independentPanel');
+    const lScaleMain = $('lScaleMain'), lScaleSub = $('lScaleSub'), lScaleMainOut = $('lScaleMainOut'), lScaleSubOut = $('lScaleSubOut'), lScaleTotal = $('lScaleTotal');
+    const rScaleMain = $('rScaleMain'), rScaleSub = $('rScaleSub'), rScaleMainOut = $('rScaleMainOut'), rScaleSubOut = $('rScaleSubOut'), rScaleTotal = $('rScaleTotal');
+    const curScaleL = $('curScaleL'), curScaleR = $('curScaleR'), curScaleDelta = $('curScaleDelta');
+    const hudMode = $('hudMode'), hudL = $('hudL'), hudR = $('hudR');
+    const hudTemporal = $('hudTemporal'), hudLed = $('hudLed');
+
+    const globalDepth = $('globalDepth'), globalDepthOut = $('globalDepthOut');
+    const fov = $('fov'), fovOut = $('fovOut');
+    const useParallax = $('useParallax'), parallaxRow = $('parallaxRow'), parallaxStrength = $('parallaxStrength'), parallaxStrengthOut = $('parallaxStrengthOut');
+
+    const vrDistance = $('vrDistance'), vrDistanceOut = $('vrDistanceOut');
+    const vrYOffset = $('vrYOffset'), vrYOffsetOut = $('vrYOffsetOut');
+    const enterVRBtn = $('enterVR'), exitVRBtn = $('exitVR');
+    const vrFabBtn = $('vrFab');
+
+    const evL = $('evL'), evR = $('evR'), evLOut = $('evLOut'), evROut = $('evROut');
+
+    const flipVideoYL = $('flipVideoYL'), flipVideoYR = $('flipVideoYR');
+
+    const leftFile = $('leftFile'), rightFile = $('rightFile'), bothFile = $('bothFile');
+    const leftStatus = $('leftStatus'), rightStatus = $('rightStatus'), bothStatus = $('bothStatus');
+
+    const playBothBtn = $('playBoth'), pauseBothBtn = $('pauseBoth'), playLBtn = $('playL'), playRBtn = $('playR');
+    const leftCopyRBtn = $('leftCopyR'), rightCopyLBtn = $('rightCopyL'), swapTexBtn = $('swapTex');
+
+    const audioSourceSel = $('audioSource'), audioEnableBtn = $('audioEnable'), audioDisableBtn = $('audioDisable');
+    const audioVolume = $('audioVolume'), audioVolumeOut = $('audioVolumeOut');
+
+    // palette per-eye
+    const swatchesL = $('swatchesL'), swatchesR = $('swatchesR');
+    const paletteColorL = $('paletteColorL'), paletteColorR = $('paletteColorR');
+    const paletteOpacityL = $('paletteOpacityL'), paletteOpacityR = $('paletteOpacityR');
+    const paletteOpacityOutL = $('paletteOpacityOutL'), paletteOpacityOutR = $('paletteOpacityOutR');
+    const clearFillBoth = $('clearFillBoth');
+
+    // refs (original)
+    const refsFile = $('refsFile'), refsList = $('refsList');
+
+    // depth refs (image / video)
+    const depthImageFiles = $('depthImageFiles'), depthVideoFiles = $('depthVideoFiles');
+    const depthImageList = $('depthImageList'), depthVideoList = $('depthVideoList');
+    const depthMixL = $('depthMixL'), depthMixR = $('depthMixR'), depthMixOutL = $('depthMixOutL'), depthMixOutR = $('depthMixOutR');
+
+    // Luma / Dim / Temporal / Sharpen
+    const lumaL = $('lumaL'), lumaLOut = $('lumaLOut');
+    const lumaR = $('lumaR'), lumaROut = $('lumaROut');
+    const dimL  = $('dimL'),  dimLOut  = $('dimLOut');
+    const dimR  = $('dimR'),  dimROut  = $('dimROut');
+    const sharpL = $('sharpL'), sharpLOut = $('sharpLOut');
+    const sharpR = $('sharpR'), sharpROut = $('sharpROut');
+
+    const temporalEnable = $('temporalEnable');
+    const temporalLeft = $('temporalLeft'), temporalRight = $('temporalRight');
+    const stimOnSec = $('stimOnSec'), stimOnOut = $('stimOnOut');
+    const stimPauseSec = $('stimPauseSec'), stimPauseOut = $('stimPauseOut');
+    const temporalStartBtn = $('temporalStart'), temporalStopBtn = $('temporalStop');
+
+    const temporalAffectsBrightenL = $('temporalAffectsBrightenL');
+    const temporalAffectsDimL      = $('temporalAffectsDimL');
+    const temporalAffectsBrightenR = $('temporalAffectsBrightenR');
+    const temporalAffectsDimR      = $('temporalAffectsDimR');
+
+    // 애니메이션
+    const scaleAnimEnable = $('scaleAnimEnable');
+    const riseInput = $('scaleAnimRiseMinutes'), riseOut = $('scaleAnimRiseOut');
+    const holdInput = $('scaleAnimHoldMinutes'), holdOut = $('scaleAnimHoldOut');
+    const autoStart = $('scaleAnimOnVideoStart');
+    const animStartBtn = $('scaleAnimStartBtn'), animStopBtn = $('scaleAnimStopBtn');
+    const animCurL = $('animCurL'), animCurR = $('animCurR');
+
+    /* ---------- Scene ---------- */
+    const wrap = $('canvas-wrap');
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(75, wrap.clientWidth/wrap.clientHeight, 0.1, 1000);
+    camera.position.set(0,0,1.5);
+    const renderer = new THREE.WebGLRenderer({antialias:true});
+    renderer.setSize(wrap.clientWidth, wrap.clientHeight);
+    renderer.xr.enabled = true;
+    renderer.xr.setReferenceSpaceType('local-floor');
+    wrap.appendChild(renderer.domElement);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+
+    const geom = new THREE.PlaneGeometry(1,1);
+    const shader = {
+      vertexShader: `
+        varying vec2 vUv;
+        void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }
+      `,
+      fragmentShader: `
+        uniform sampler2D map;
+        uniform float exposureEV;
+        uniform float lumaGain;       // 밝게(+)
+        uniform float dimAmount;      // 감쇠(-)
+        uniform float sharpen;        // 0~1
+        uniform vec2 texelSize;       // 1/width, 1/height
+        uniform int mode;
+        uniform vec3 tintColor;
+        uniform float tintStrength;   // 0..1 : how much tint mixes into color
+
+        // depth overlay (grayscale)
+        uniform sampler2D depthMap;
+        uniform float depthMix;
+
+        varying vec2 vUv;
+
+        vec3 applyExposure(vec3 c, float ev){ return c*pow(2.0,ev); }
+        vec3 toGray(vec3 c){ float g=dot(c,vec3(0.299,0.587,0.114)); return vec3(g); }
+        vec3 toSepia(vec3 c){ return vec3( dot(c,vec3(0.393,0.769,0.189)), dot(c,vec3(0.349,0.686,0.168)), dot(c,vec3(0.272,0.534,0.131)) ); }
+
+        vec3 sampleCol(vec2 uv){ return texture2D(map, uv).rgb; }
+
+        void main(){
+          vec2 uv = vUv;
+          vec4 tex = texture2D(map, uv);
+          vec3 col = applyExposure(tex.rgb, exposureEV);
+
+          // Luma(+)
+          col *= (1.0 + max(lumaGain, 0.0));
+          // Dim(-)
+          col *= max(0.0, 1.0 - clamp(dimAmount, 0.0, 1.0));
+
+          // --- Unsharp mask (가벼운 9탭 근사) ---
+          if (sharpen > 0.0) {
+            vec2 t = texelSize;
+            vec3 c = sampleCol(uv);
+            vec3 n = sampleCol(uv + vec2(0.0,  t.y));
+            vec3 s = sampleCol(uv + vec2(0.0, -t.y));
+            vec3 e = sampleCol(uv + vec2( t.x, 0.0));
+            vec3 w = sampleCol(uv + vec2(-t.x, 0.0));
+            vec3 ne = sampleCol(uv + vec2( t.x,  t.y));
+            vec3 nw = sampleCol(uv + vec2(-t.x,  t.y));
+            vec3 se = sampleCol(uv + vec2( t.x, -t.y));
+            vec3 sw = sampleCol(uv + vec2(-t.x, -t.y));
+            vec3 blur = (c*4.0 + (n+s+e+w)*2.0 + (ne+nw+se+sw)) / 16.0;
+            vec3 edge = c - blur;
+            col = col + edge * sharpen * 1.5; // 강도
+          }
+
+          if(mode==1) col=toGray(col);
+          else if(mode==2) col=mix(col, tintColor, tintStrength);
+          else if(mode==3) col=toSepia(col);
+
+          // depth overlay (visualization): grayscale from depthMap mixed in by depthMix
+          if(depthMix > 0.0){
+            vec4 d = texture2D(depthMap, uv);
+            float g = dot(d.rgb, vec3(0.299,0.587,0.114));
+            vec3 depthVis = vec3(g);
+            col = mix(col, depthVis, clamp(depthMix, 0.0, 1.0));
+          }
+
+          gl_FragColor = vec4(col, tex.a);
+        }
+      `
+    };
+
+    const leftMat = new THREE.ShaderMaterial({
+      uniforms: {
+        map:{value:null}, exposureEV:{value:0}, lumaGain:{value:0.6}, dimAmount:{value:0},
+        sharpen:{value:0.3}, texelSize:{value:new THREE.Vector2(1/1024,1/1024)},
+        mode:{value:0}, tintColor:{value:new THREE.Color(0.0,0.58,1.0)}, tintStrength:{value:0.25},
+        uvOffset:{value:new THREE.Vector2(0,0)}, uvScale:{value:new THREE.Vector2(1,1)},
+        depthMap:{value:null}, depthMix:{value:0.0}
+      },
+      vertexShader: shader.vertexShader, fragmentShader: shader.fragmentShader,
+      transparent: true
+    });
+    const rightMat = new THREE.ShaderMaterial({
+      uniforms: {
+        map:{value:null}, exposureEV:{value:0}, lumaGain:{value:0.6}, dimAmount:{value:0},
+        sharpen:{value:0.0}, texelSize:{value:new THREE.Vector2(1/1024,1/1024)},
+        mode:{value:0}, tintColor:{value:new THREE.Color(1.0,0.7,0.2)}, tintStrength:{value:0.25},
+        uvOffset:{value:new THREE.Vector2(0,0)}, uvScale:{value:new THREE.Vector2(1,1)},
+        depthMap:{value:null}, depthMix:{value:0.0}
+      },
+      vertexShader: shader.vertexShader, fragmentShader: shader.fragmentShader,
+      transparent: true
+    });
+
+    const leftPlane = new THREE.Mesh(geom, leftMat);
+    const rightPlane = new THREE.Mesh(geom, rightMat);
+    const screenGroup = new THREE.Group();
+    screenGroup.add(leftPlane, rightPlane);
+    scene.add(screenGroup);
+
+    function setPCSplitPositions() { leftPlane.position.set(-0.55,0,0); rightPlane.position.set(0.55,0,0); }
+    function setVRPositions() { leftPlane.position.set(0,0,0); rightPlane.position.set(0,0,0); applyVRPlacement(); }
+    function applyVRPlacement() {
+      const d = (parseFloat(vrDistance.value)||150) / 100;
+      const y = (parseFloat(vrYOffset.value)||0) / 100;
+      screenGroup.position.set(0, y, -d);
+    }
+
+    let texL=null, texR=null, videoL=null, videoR=null, videoBoth=null;
+    let leftScalePct = 0, rightScalePct = 0;
+    let audioEnabled = false;
+    let chosenAudio = 'auto';
+    let inVR = false;
+    let xrLayersReady = false;
+
+    const setStatus = (el, msg, good=false, bad=false) => { if(!el) return; el.textContent=msg; el.classList.toggle('good',!!good); el.classList.toggle('bad',!!bad); el.classList.toggle('status',!good&&!bad); };
+
+    function updateTexelSize(mat){
+      const tex = mat.uniforms.map.value;
+      if (!tex || !tex.image) return;
+      const img = tex.image;
+      const w = img.videoWidth || img.naturalWidth || img.width;
+      const h = img.videoHeight || img.naturalHeight || img.height;
+      if (w>0 && h>0) mat.uniforms.texelSize.value.set(1/w, 1/h);
+    }
+
+    function updatePlaneAspectFromTexture(mat, plane) {
+      const tex = mat.uniforms.map.value;
+      let w = 16, h = 9;
+      if (tex && tex.image) {
+        const img = tex.image;
+        const vw = img.videoWidth || img.naturalWidth || img.width || 16;
+        const vh = img.videoHeight || img.naturalHeight || img.height || 9;
+        if (vw > 0 && vh > 0) { w = vw; h = vh; }
+      }
+      const aspect = Math.max(0.5, Math.min(4, w / h));
+      if (plane.userData.__aspect !== aspect) {
+        plane.userData.__aspect = aspect;
+        plane.scale.set(aspect, 1, 1);
+      }
+      updateTexelSize(mat);
+    }
+    setInterval(() => {
+      updatePlaneAspectFromTexture(leftMat, leftPlane);
+      updatePlaneAspectFromTexture(rightMat, rightPlane);
+    }, 500);
+
+    const setMap = (mat, tex) => {
+      if (mat.uniforms.map.value && mat.uniforms.map.value.dispose) mat.uniforms.map.value.dispose();
+      mat.uniforms.map.value = tex;
+      // 비등방성(경사시 선명도) 향상
+      try { tex.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy?.() || 1); } catch(e){}
+      if (mat === leftMat) updatePlaneAspectFromTexture(leftMat, leftPlane);
+      if (mat === rightMat) updatePlaneAspectFromTexture(rightMat, rightPlane);
+    };
+
+    const createTexture = (file, cb) => {
+      const url = URL.createObjectURL(file);
+      const isVideo = file.type.startsWith('video');
+      if (isVideo){
+        const vid = document.createElement('video');
+        vid.src = url; vid.muted = true; vid.loop = true; vid.playsInline = true; vid.crossOrigin='anonymous';
+        vid.addEventListener('error', ()=> cb(null,null, 'video-error'));
+        vid.addEventListener('loadedmetadata', ()=> {
+          const tex = new THREE.VideoTexture(vid);
+          tex.minFilter = THREE.LinearFilter; tex.magFilter = THREE.LinearFilter;
+          tex.wrapS = THREE.ClampToEdgeWrapping; tex.wrapT = THREE.ClampToEdgeWrapping;
+          tex.flipY = false;
+          cb(tex, vid);
+        }, { once:true });
+        vid.load();
+      } else {
+        new THREE.TextureLoader().load(url, (tex)=>{ tex.minFilter = THREE.LinearFilter; tex.magFilter = THREE.LinearFilter; cb(tex,null); }, undefined, ()=> cb(null,null,'image-error'));
+      }
+    };
+
+    function setUvForEye(mat, scalePct, flipY){
+      const s = 1 + scalePct/100;
+      const scaleX = s;
+      const scaleY = flipY ? -s : s;
+      const offsetX = (1 - s) / 2;
+      const offsetY = flipY ? (1 + s) / 2 : (1 - s) / 2;
+      mat.uniforms.uvScale.value.set(scaleX, scaleY);
+      mat.uniforms.uvOffset.value.set(offsetX, offsetY);
+    }
+    function applyUV(){
+      const isVidL = (leftMat.uniforms.map.value instanceof THREE.VideoTexture);
+      const isVidR = (rightMat.uniforms.map.value instanceof THREE.VideoTexture);
+      setUvForEye(leftMat, leftScalePct, isVidL && flipVideoYL.checked);
+      setUvForEye(rightMat, rightScalePct, isVidR && flipVideoYR.checked);
+      if (useParallax.checked){
+        const px = parseFloat(parallaxStrength.value)||0;
+        leftMat.uniforms.uvOffset.value.y -= px; leftMat.uniforms.uvOffset.value.x += px;
+        rightMat.uniforms.uvOffset.value.y += px; rightMat.uniforms.uvOffset.value.x -= px;
+      }
+    }
+
+    function applyEV(){
+      const eL = parseFloat(evL.value)||0, eR = parseFloat(evR.value)||0;
+      evLOut.textContent = `${eL.toFixed(2)} EV`; evROut.textContent = `${eR.toFixed(2)} EV`;
+      leftMat.uniforms.exposureEV.value = eL; rightMat.uniforms.exposureEV.value = eR;
+    }
+    function applyGlobalDepth(){
+      const d = parseFloat(globalDepth.value)/100;
+      globalDepthOut.textContent = `${globalDepth.value} cm`;
+      if (!inVR) { screenGroup.position.z = -d; }
+    }
+    function applyFov(){ const f = parseFloat(fov.value); fovOut.textContent = `${f}°`; camera.fov = f; camera.updateProjectionMatrix(); }
+    function applyVRYOffset(){ vrYOffsetOut.textContent = `${vrYOffset.value} cm`; if (inVR) applyVRPlacement(); }
+    function applyVRDistance(){ vrDistanceOut.textContent = `${vrDistance.value} cm`; if (inVR) applyVRPlacement(); }
+
+    function updateScaleUI(){
+      const mode = scaleMode.value;
+      mirrorRow.style.display = mode==='mirror'?'grid':'none';
+      syncRow.style.display   = (mode==='syncL'||mode==='syncR')?'grid':'none';
+      independentPanel.classList.toggle('disabled-area', mode!=='independent');
+      hudMode.textContent = mode==='mirror'?'미러':mode==='syncL'?'동기L→R':mode==='syncR'?'동기R→L':'독립';
+
+      if (mode==='mirror'){
+        const base = parseFloat(mirrorBase.value)||0, delta = parseFloat(mirrorDelta.value)||0;
+        mirrorBaseOut.textContent = `${base}%`; mirrorDeltaOut.textContent = (delta>=0?'+':'')+delta.toFixed(1)+'%';
+        leftScalePct = base - delta; rightScalePct = base + delta;
+      } else if (mode==='syncL'){
+        const adj = parseFloat(syncAdjust.value)||0; syncAdjustOut.textContent = adj.toFixed(1)+'%'; syncLabel.textContent = '보정(상대)(%)';
+        leftScalePct = (parseFloat(lScaleMain.value)||0) + (parseFloat(lScaleSub.value)||0);
+        rightScalePct = leftScalePct + adj;
+      } else if (mode==='syncR'){
+        const adj = parseFloat(syncAdjust.value)||0; syncAdjustOut.textContent = adj.toFixed(1)+'%'; syncLabel.textContent = '보정(상대)(%)';
+        rightScalePct = (parseFloat(rScaleMain.value)||0) + (parseFloat(rScaleSub.value)||0);
+        leftScalePct = rightScalePct + adj;
+      } else {
+        leftScalePct = (parseFloat(lScaleMain.value)||0) + (parseFloat(lScaleSub.value)||0);
+        rightScalePct = (parseFloat(rScaleMain.value)||0) + (parseFloat(rScaleSub.value)||0);
+      }
+
+      lScaleMainOut.textContent = `${lScaleMain.value}%`;
+      lScaleSubOut.textContent = `${Number(lScaleSub.value).toFixed(1)}%`;
+      lScaleTotal.textContent = leftScalePct.toFixed(1);
+      rScaleMainOut.textContent = `${rScaleMain.value}%`;
+      rScaleSubOut.textContent = `${Number(rScaleSub.value).toFixed(1)}%`;
+      rScaleTotal.textContent = rightScalePct.toFixed(1);
+
+      const sL = 1 + leftScalePct/100, sR = 1 + rightScalePct/100;
+      curScaleL.textContent = sL.toFixed(3); curScaleR.textContent = sR.toFixed(3);
+      curScaleDelta.textContent = (rightScalePct-leftScalePct>=0?'+':'') + (rightScalePct-leftScalePct).toFixed(1)+'%';
+      hudL.textContent = sL.toFixed(2); hudR.textContent = sR.toFixed(2);
+
+      applyUV();
+    }
+
+    scaleMode.addEventListener('change', updateScaleUI);
+    [mirrorBase,mirrorDelta,syncAdjust,lScaleMain,lScaleSub,rScaleMain,rScaleSub].forEach(el=>el.addEventListener('input',updateScaleUI));
+    $('nudgeLUp')?.addEventListener('click', ()=>{ lScaleSub.value = (parseFloat(lScaleSub.value)||0)+0.5; updateScaleUI(); });
+    $('nudgeLDown')?.addEventListener('click', ()=>{ lScaleSub.value = (parseFloat(lScaleSub.value)||0)-0.5; updateScaleUI(); });
+    $('nudgeRUp')?.addEventListener('click', ()=>{ rScaleSub.value = (parseFloat(rScaleSub.value)||0)+0.5; updateScaleUI(); });
+    $('nudgeRDown')?.addEventListener('click', ()=>{ rScaleSub.value = (parseFloat(rScaleSub.value)||0)-0.5; updateScaleUI(); });
+    $('swapScale')?.addEventListener('click', ()=>{ [lScaleMain.value, rScaleMain.value] = [rScaleMain.value, lScaleMain.value]; [lScaleSub.value, rScaleSub.value] = [rScaleSub.value, lScaleSub.value]; updateScaleUI(); });
+
+    useParallax.addEventListener('change', ()=>{ parallaxRow.style.display=useParallax.checked?'block':'none'; applyUV(); });
+    parallaxStrength.addEventListener('input', ()=>{ parallaxStrengthOut.textContent=parallaxStrength.value; applyUV(); });
+    flipVideoYL.addEventListener('change', applyUV);
+    flipVideoYR.addEventListener('change', applyUV);
+
+    evL.addEventListener('input', applyEV);
+    evR.addEventListener('input', applyEV);
+    $('evSync').addEventListener('click', ()=>{ evR.value=evL.value; applyEV(); });
+    $('evReset').addEventListener('click', ()=>{ evL.value=0; evR.value=0; applyEV(); });
+
+    const applyAudioSettings = () => {
+      const vol = parseFloat(audioVolume.value) || 1;
+      const pick = () => chosenAudio==='left' ? (videoL||videoBoth||null) : chosenAudio==='right' ? (videoR||videoBoth||null) : (videoBoth||videoL||videoR||null);
+      [videoBoth, videoL, videoR].forEach(v=>{ if (v) v.muted = true; });
+      const target = pick();
+      if (audioEnabled && target){ target.muted = false; target.volume = vol; }
+      audioVolumeOut.textContent = vol.toFixed(2);
+    };
+
+    leftFile.addEventListener('change', (e)=>{ const f=e.target.files[0]; if(!f)return;
+      createTexture(f,(tex,vid,err)=>{ if(err){ setStatus(leftStatus,'좌안: 로드 실패', false, true); return; } texL=tex; videoL=vid; setMap(leftMat,texL); setStatus(leftStatus,`좌안: ${f.name}`, true); applyAudioSettings(); applyUV(); });
+    });
+    rightFile.addEventListener('change', (e)=>{ const f=e.target.files[0]; if(!f)return;
+      createTexture(f,(tex,vid,err)=>{ if(err){ setStatus(rightStatus,'우안: 로드 실패', false, true); return; } texR=tex; videoR=vid; setMap(rightMat,texR); setStatus(rightStatus,`우안: ${f.name}`, true); applyAudioSettings(); applyUV(); });
+    });
+    bothFile.addEventListener('change', (e)=>{ const f=e.target.files[0]; if(!f)return;
+      createTexture(f,(tex,vid,err)=>{ if(err){ setStatus(bothStatus,'공용: 로드 실패', false, true); return; } texL=tex; texR=tex; videoBoth=vid; videoL=vid; videoR=vid; setMap(leftMat,texL); setMap(rightMat,texR); setStatus(bothStatus,`공용: ${f.name}`, true); setStatus(leftStatus,'', true); setStatus(rightStatus,'', true); applyAudioSettings(); applyUV(); });
+    });
+    $('leftCopyR').addEventListener('click', ()=>{ texL=texR; videoL=videoR; setMap(leftMat,texL); setStatus(leftStatus,'좌안: 우안 소스 복사됨', true); applyAudioSettings(); applyUV(); });
+    $('rightCopyL').addEventListener('click', ()=>{ texR=texL; videoR=videoL; setMap(rightMat,texR); setStatus(rightStatus,'우안: 좌안 소스 복사됨', true); applyAudioSettings(); applyUV(); });
+    $('swapTex').addEventListener('click', ()=>{ [texL, texR] = [texR, texL]; [videoL, videoR] = [videoR, videoL]; setMap(leftMat, texL); setMap(rightMat, texR); setStatus(leftStatus,'좌/우 소스 교환됨', true); setStatus(rightStatus,'', true); applyAudioSettings(); applyUV(); });
+
+    async function ensurePlayable(vid, wantAudio){
+      if (!vid) return false;
+      try {
+        vid.muted = !wantAudio;
+        const p = vid.play(); if (p && typeof p.then === 'function') await p;
+        return true;
+      } catch(e){ console.warn('재생 실패:', e); return false; }
+    }
+
+    playBothBtn.addEventListener('click', async ()=>{
+      let any=false; const wantAudio = audioEnabled;
+      if (videoL) { any=true; setStatus(leftStatus,(await ensurePlayable(videoL, wantAudio && (audioSourceSel.value==='left' || (audioSourceSel.value==='auto' && !videoBoth))))?'좌안: 재생 중…':'좌안: 재생 실패'); }
+      if (videoR) { any=true; setStatus(rightStatus,(await ensurePlayable(videoR, wantAudio && (audioSourceSel.value==='right' || (audioSourceSel.value==='auto' && !videoBoth && !videoL))))?'우안: 재생 중…':'우안: 재생 실패'); }
+      if (videoBoth && videoL===videoR) { any=true; setStatus(bothStatus,(await ensurePlayable(videoBoth, wantAudio && (audioSourceSel.value!=='left' && audioSourceSel.value!=='right')))?'재생 중…':'재생 실패(정책/코덱)'); }
+      if (!any) {
+        if (texL && !(leftMat.uniforms.map.value instanceof THREE.VideoTexture)) setStatus(leftStatus,'좌안: 이미지(재생 없음)');
+        if (texR && !(rightMat.uniforms.map.value instanceof THREE.VideoTexture)) setStatus(rightStatus,'우안: 이미지(재생 없음)');
+        if (!texL && !texR) setStatus(bothStatus,'소스가 없습니다', false, true);
+      }
+    });
+    pauseBothBtn.addEventListener('click', ()=>{ if (videoBoth) videoBoth.pause(); if (videoL) videoL.pause(); if (videoR) videoR.pause(); setStatus(bothStatus,'일시정지'); });
+    playLBtn.addEventListener('click', async ()=>{ if (videoL) setStatus(leftStatus,(await ensurePlayable(videoL, audioEnabled && (audioSourceSel.value==='left')))?'좌안: 재생 중…':'좌안: 재생 실패'); else if (texL) setStatus(leftStatus,'좌안: 이미지(재생 없음)'); else setStatus(leftStatus,'좌안: 소스 없음', false, true); });
+    playRBtn.addEventListener('click', async ()=>{ if (videoR) setStatus(rightStatus,(await ensurePlayable(videoR, audioEnabled && (audioSourceSel.value==='right')))?'우안: 재생 중…':'우안: 재생 실패'); else if (texR) setStatus(rightStatus,'우안: 이미지(재생 없음)'); else setStatus(rightStatus,'우안: 소스 없음', false, true); });
+
+    /* ---------- WebXR: 각 눈에 각각 렌더 ---------- */
+    function applyXREyeLayersIfReady() {
+      const xrCam = renderer.xr.getCamera(camera);
+      if (!xrCam) return false;
+      const cams = xrCam.cameras || [];
+      if (cams.length < 2) return false;
+      leftPlane.layers.set(1);
+      rightPlane.layers.set(2);
+      const camL = cams[0], camR = cams[1];
+      // set each eye camera to render only its layer
+      camL.layers.set(1);
+      camR.layers.set(2);
+      xrLayersReady = true;
+      return true;
+    }
+
+    function setPCSplit() {
+      renderer.setAnimationLoop(()=>{
+        controls.update();
+        if (leftMat.uniforms.map.value instanceof THREE.VideoTexture) leftMat.uniforms.map.value.needsUpdate = true;
+        if (rightMat.uniforms.map.value instanceof THREE.VideoTexture) rightMat.uniforms.map.value.needsUpdate = true;
+        const w = renderer.domElement.width, h = renderer.domElement.height;
+        renderer.setScissorTest(true);
+        // left half
+        renderer.setScissor(0,0,Math.floor(w/2),h); renderer.setViewport(0,0,Math.floor(w/2),h);
+        leftPlane.visible=true; rightPlane.visible=false; renderer.render(scene, camera);
+        // right half
+        renderer.setScissor(Math.floor(w/2),0,Math.floor(w/2),h); renderer.setViewport(Math.floor(w/2),0,Math.floor(w/2),h);
+        leftPlane.visible=false; rightPlane.visible=true; renderer.render(scene, camera);
+        renderer.setScissorTest(false);
+        leftPlane.visible=true; rightPlane.visible=true;
+      });
+    }
+
+    function setVRLoop() {
+      renderer.setAnimationLoop(()=>{
+        if (!xrLayersReady) { applyXREyeLayersIfReady(); }
+        if (leftMat.uniforms.map.value instanceof THREE.VideoTexture) leftMat.uniforms.map.value.needsUpdate = true;
+        if (rightMat.uniforms.map.value instanceof THREE.VideoTexture) rightMat.uniforms.map.value.needsUpdate = true;
+        renderer.render(scene, camera);
+      });
+    }
+
+    function onResize(){ renderer.setSize(wrap.clientWidth, wrap.clientHeight); camera.aspect = wrap.clientWidth / wrap.clientHeight; camera.updateProjectionMatrix(); applyUV(); }
+    window.addEventListener('resize', onResize);
+
+    renderer.xr.addEventListener('sessionstart', () => {
+      inVR = true; xrLayersReady = false; setVRPositions(); setVRLoop();
+      vrFabBtn.classList.add('hidden');
+    });
+    renderer.xr.addEventListener('sessionend', () => {
+      inVR = false; xrLayersReady = false;
+      leftPlane.layers.set(0); rightPlane.layers.set(0);
+      setPCSplitPositions(); setPCSplit();
+      vrFabBtn.classList.remove('hidden');
+    });
+
+    async function startVR() {
+      if (!navigator.xr) { alert('WebXR 미지원 브라우저입니다. Quest/Oculus의 Oculus Browser 등에서 시도하세요(HTTPS 필요).'); return; }
+      try {
+        const supported = await navigator.xr.isSessionSupported('immersive-vr');
+        if (!supported) { alert('이 장치는 VR 세션을 지원하지 않습니다.'); return; }
+        const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor','bounded-floor'] });
+        await renderer.xr.setSession(session);
+      } catch(err) { console.error('VR session error:', err); alert('VR 세션 시작 실패: ' + (err && err.message ? err.message : err)); }
+    }
+    async function endVR() {
+      try { const session = renderer.xr.getSession?.(); if (session) await session.end(); } catch(e){ console.warn('세션 종료 실패', e); }
+    }
+    enterVRBtn.addEventListener('click', startVR);
+    vrFabBtn.addEventListener('click', startVR);
+    exitVRBtn.addEventListener('click', endVR);
+
+    /* ---------- Palette (Left / Right separate) ---------- */
+    const presetColors = ['#ffffff','#000000','#ff4d4f','#ffb86b','#ffd166','#a6e22e','#66d9ef','#9ad3ff','#c590ff','#ffd6e0'];
+    function createSwatchesFor(elContainer, onClick){
+      elContainer.innerHTML = '';
+      presetColors.forEach((c)=>{
+        const s = document.createElement('span');
+        s.className = 'swatch';
+        s.style.background = c;
+        s.dataset.color = c;
+        s.addEventListener('click', ()=> { onClick(c, s); });
+        elContainer.appendChild(s);
+      });
+    }
+    function applyPaletteLeft(hex){
+      const c = new THREE.Color(hex);
+      leftMat.uniforms.tintColor.value.copy(c);
+      leftMat.uniforms.mode.value = (leftMat.uniforms.tintStrength.value>0) ? 2 : leftMat.uniforms.mode.value;
+    }
+    function applyPaletteRight(hex){
+      const c = new THREE.Color(hex);
+      rightMat.uniforms.tintColor.value.copy(c);
+      rightMat.uniforms.mode.value = (rightMat.uniforms.tintStrength.value>0) ? 2 : rightMat.uniforms.mode.value;
+    }
+    function applyOpacityLeft(v){
+      const val = THREE.MathUtils.clamp(parseFloat(v)||0, 0, 1);
+      paletteOpacityOutL.textContent = val.toFixed(2);
+      leftMat.uniforms.tintStrength.value = val;
+      leftMat.uniforms.mode.value = val>0?2:0;
+    }
+    function applyOpacityRight(v){
+      const val = THREE.MathUtils.clamp(parseFloat(v)||0, 0, 1);
+      paletteOpacityOutR.textContent = val.toFixed(2);
+      rightMat.uniforms.tintStrength.value = val;
+      rightMat.uniforms.mode.value = val>0?2:0;
+    }
+
+    createSwatchesFor(swatchesL, (c, node)=>{ applyPaletteLeft(c); swatchesL.querySelectorAll('.swatch').forEach(s=>s.classList.remove('selected')); node.classList.add('selected'); paletteColorL.value = c; });
+    createSwatchesFor(swatchesR, (c, node)=>{ applyPaletteRight(c); swatchesR.querySelectorAll('.swatch').forEach(s=>s.classList.remove('selected')); node.classList.add('selected'); paletteColorR.value = c; });
+
+    swatchesL.querySelectorAll('.swatch')[7]?.classList.add('selected');
+    swatchesR.querySelectorAll('.swatch')[2]?.classList.add('selected');
+
+    paletteColorL.addEventListener('input', ()=>{ applyPaletteLeft(paletteColorL.value); swatchesL.querySelectorAll('.swatch').forEach(s=>s.classList.remove('selected')); });
+    paletteColorR.addEventListener('input', ()=>{ applyPaletteRight(paletteColorR.value); swatchesR.querySelectorAll('.swatch').forEach(s=>s.classList.remove('selected')); });
+    paletteOpacityL.addEventListener('input', ()=> applyOpacityLeft(paletteOpacityL.value));
+    paletteOpacityR.addEventListener('input', ()=> applyOpacityRight(paletteOpacityR.value));
+
+    applyPaletteLeft(paletteColorL.value);
+    applyPaletteRight(paletteColorR.value);
+    applyOpacityLeft(paletteOpacityL.value);
+    applyOpacityRight(paletteOpacityR.value);
+
+    clearFillBoth.addEventListener('click', ()=>{
+      leftMat.uniforms.mode.value = 0; rightMat.uniforms.mode.value = 0;
+      leftMat.uniforms.tintStrength.value = 0; rightMat.uniforms.tintStrength.value = 0;
+      paletteOpacityL.value = 0; paletteOpacityOutL.textContent='0.00';
+      paletteOpacityR.value = 0; paletteOpacityOutR.textContent='0.00';
+      swatchesL.querySelectorAll('.swatch').forEach(s=>s.classList.remove('selected'));
+      swatchesR.querySelectorAll('.swatch').forEach(s=>s.classList.remove('selected'));
+    });
+
+    /* ---------- Refs (original) ---------- */
+    const refs = [];
+    function addRefItem(file, tex, vid){
+      const item = document.createElement('div'); item.className = 'refs-item';
+      const thumb = document.createElement(tex && tex.image ? (tex.image.tagName === 'VIDEO' ? 'div' : 'img') : 'div');
+      thumb.className = 'refs-thumb';
+      if (tex && tex.image && tex.image.tagName !== 'VIDEO'){
+        thumb.src = URL.createObjectURL(file);
+      } else if (tex && tex.image && tex.image.tagName === 'VIDEO') {
+        thumb.textContent = 'VID';
+        thumb.style.display = 'flex'; thumb.style.alignItems='center'; thumb.style.justifyContent='center'; thumb.style.color='#ccc'; thumb.style.fontSize='12px';
+      } else {
+        thumb.textContent = 'N/A';
+        thumb.style.display = 'flex'; thumb.style.alignItems='center'; thumb.style.justifyContent='center'; thumb.style.color='#666'; thumb.style.fontSize='12px';
+      }
+
+      const name = document.createElement('div'); name.textContent = file.name; name.style.minWidth='120px'; name.style.overflow='hidden'; name.style.textOverflow='ellipsis';
+      const btns = document.createElement('div'); btns.className='refs-buttons';
+      const bL = document.createElement('button'); bL.className='flat'; bL.textContent='좌안 적용';
+      const bR = document.createElement('button'); bR.className='flat'; bR.textContent='우안 적용';
+      const bB = document.createElement('button'); bB.className='flat'; bB.textContent='공용 적용';
+
+      bL.addEventListener('click', ()=>{ texL = tex; videoL = vid; setMap(leftMat, texL); setStatus(leftStatus, `좌안: ${file.name} 적용됨`, true); applyAudioSettings(); applyUV(); });
+      bR.addEventListener('click', ()=>{ texR = tex; videoR = vid; setMap(rightMat, texR); setStatus(rightStatus, `우안: ${file.name} 적용됨`, true); applyAudioSettings(); applyUV(); });
+      bB.addEventListener('click', ()=>{ texL = tex; texR = tex; videoBoth = vid; videoL = vid; videoR = vid; setMap(leftMat, texL); setMap(rightMat, texR); setStatus(bothStatus, `공용: ${file.name}`, true); applyAudioSettings(); applyUV(); });
+
+      btns.appendChild(bL); btns.appendChild(bR); btns.appendChild(bB);
+      item.appendChild(thumb); item.appendChild(name); item.appendChild(btns);
+      refsList.appendChild(item);
+      refs.push({file,tex,vid,el:item});
+    }
+    refsFile.addEventListener('change', (e)=>{
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      files.forEach(f=>{
+        createTexture(f,(tex,vid,err)=>{
+          if (err) {
+            const d = document.createElement('div'); d.textContent = `참조 로드 실패: ${f.name}`; d.style.color='#ff9a9a'; refsList.appendChild(d); return;
+          }
+          addRefItem(f, tex, vid);
+        });
+      });
+      refsFile.value = ''; // reset input
+    });
+
+    /* ---------- Depth refs (image / video, separate lists) ---------- */
+    function addDepthItem(targetListEl, file, tex, vid){
+      const item = document.createElement('div'); item.className='depth-item';
+      const thumb = document.createElement((tex && tex.image && tex.image.tagName!=='VIDEO') ? 'img' : 'div');
+      thumb.className='depth-thumb';
+      if (tex && tex.image && tex.image.tagName !== 'VIDEO'){
+        thumb.src = URL.createObjectURL(file);
+      } else if (tex && tex.image && tex.image.tagName === 'VIDEO'){
+        thumb.textContent = 'VID';
+        thumb.style.display='flex'; thumb.style.alignItems='center'; thumb.style.justifyContent='center'; thumb.style.color='#ccc'; thumb.style.fontSize='12px';
+      } else {
+        thumb.textContent='N/A';
+        thumb.style.display='flex'; thumb.style.alignItems='center'; thumb.style.justifyContent='center'; thumb.style.color='#666';
+      }
+      const name = document.createElement('div'); name.textContent=file.name; name.style.minWidth='120px'; name.style.overflow='hidden'; name.style.textOverflow='ellipsis';
+      const btns = document.createElement('div'); btns.className='refs-buttons';
+      const bL = document.createElement('button'); bL.className='flat'; bL.textContent='좌안 Depth로';
+      const bR = document.createElement('button'); bR.className='flat'; bR.textContent='우안 Depth로';
+      const bB = document.createElement('button'); bB.className='flat'; bB.textContent='양쪽 Depth로';
+
+      bL.addEventListener('click', ()=>{ leftMat.uniforms.depthMap.value = tex; leftMat.uniforms.depthMix.value = parseFloat(depthMixL.value)||0; setStatus(leftStatus, `좌안 Depth 적용: ${file.name}`, true); });
+      bR.addEventListener('click', ()=>{ rightMat.uniforms.depthMap.value = tex; rightMat.uniforms.depthMix.value = parseFloat(depthMixR.value)||0; setStatus(rightStatus, `우안 Depth 적용: ${file.name}`, true); });
+      bB.addEventListener('click', ()=>{ leftMat.uniforms.depthMap.value = tex; rightMat.uniforms.depthMap.value = tex; leftMat.uniforms.depthMix.value = parseFloat(depthMixL.value)||0; rightMat.uniforms.depthMix.value = parseFloat(depthMixR.value)||0; setStatus(bothStatus, `양안 Depth 적용: ${file.name}`, true); });
+
+      btns.appendChild(bL); btns.appendChild(bR); btns.appendChild(bB);
+      item.appendChild(thumb); item.appendChild(name); item.appendChild(btns);
+      targetListEl.appendChild(item);
+    }
+
+    depthImageFiles.addEventListener('change', (e)=>{
+      const files = Array.from(e.target.files || []);
+      files.forEach(f=>{
+        createTexture(f,(tex,vid,err)=>{
+          if (err){ const d=document.createElement('div'); d.textContent=`Depth 이미지 로드 실패: ${f.name}`; d.style.color='#ff9a9a'; depthImageList.appendChild(d); return; }
+          addDepthItem(depthImageList, f, tex, vid);
+        });
+      });
+      depthImageFiles.value='';
+    });
+    depthVideoFiles.addEventListener('change', (e)=>{
+      const files = Array.from(e.target.files || []);
+      files.forEach(f=>{
+        createTexture(f,(tex,vid,err)=>{
+          if (err){ const d=document.createElement('div'); d.textContent=`Depth 비디오 로드 실패: ${f.name}`; d.style.color='#ff9a9a'; depthVideoList.appendChild(d); return; }
+          addDepthItem(depthVideoList, f, tex, vid);
+        });
+      });
+      depthVideoFiles.value='';
+    });
+
+    depthMixL.addEventListener('input', ()=>{ depthMixOutL.textContent = parseFloat(depthMixL.value).toFixed(2); leftMat.uniforms.depthMix.value = parseFloat(depthMixL.value)||0; });
+    depthMixR.addEventListener('input', ()=>{ depthMixOutR.textContent = parseFloat(depthMixR.value).toFixed(2); rightMat.uniforms.depthMix.value = parseFloat(depthMixR.value)||0; });
+
+    /* ---------- Luma / Dim / Temporal / Sharpen ---------- */
+    const lumaState = { phase: 'pause', running: false, timer: 0 };
+
+    function bindNumberEcho(input, out) {
+      const update = () => { out.textContent = (parseFloat(input.value)||0).toFixed(1); };
+      input.addEventListener('input', update); update();
+    }
+    bindNumberEcho(stimOnSec, stimOnOut);
+    bindNumberEcho(stimPauseSec, stimPauseOut);
+
+    function applySharpen(){
+      sharpLOut.textContent = Number(sharpL.value).toFixed(2);
+      sharpROut.textContent = Number(sharpR.value).toFixed(2);
+      leftMat.uniforms.sharpen.value  = THREE.MathUtils.clamp(parseFloat(sharpL.value)||0, 0, 1);
+      rightMat.uniforms.sharpen.value = THREE.MathUtils.clamp(parseFloat(sharpR.value)||0, 0, 1);
+    }
+
+    function applyLumaDim() {
+      lumaLOut.textContent = Number(lumaL.value).toFixed(2);
+      lumaROut.textContent = Number(lumaR.value).toFixed(2);
+      dimLOut.textContent  = Number(dimL.value).toFixed(2);
+      dimROut.textContent  = Number(dimR.value).toFixed(2);
+
+      const baseLumaL = Math.max(0, parseFloat(lumaL.value)||0);
+      const baseLumaR = Math.max(0, parseFloat(lumaR.value)||0);
+      const baseDimL  = THREE.MathUtils.clamp(parseFloat(dimL.value)||0, 0, 1);
+      const baseDimR  = THREE.MathUtils.clamp(parseFloat(dimR.value)||0, 0, 1);
+
+      let outLumaL = baseLumaL, outLumaR = baseLumaR;
+      let outDimL  = baseDimL,  outDimR  = baseDimR;
+
+      if (temporalEnable.checked) {
+        const active = (lumaState.running && lumaState.phase === 'stim');
+
+        if (temporalLeft.checked && temporalAffectsBrightenL.checked)   outLumaL = active ? baseLumaL : 0.0;
+        if (temporalRight.checked && temporalAffectsBrightenR.checked)  outLumaR = active ? baseLumaR : 0.0;
+
+        if (temporalLeft.checked && temporalAffectsDimL.checked)        outDimL  = active ? baseDimL  : 0.0;
+        if (temporalRight.checked && temporalAffectsDimR.checked)       outDimR  = active ? baseDimR  : 0.0;
+
+        if (!temporalAffectsBrightenL.checked || !temporalLeft.checked)  outLumaL = baseLumaL;
+        if (!temporalAffectsBrightenR.checked || !temporalRight.checked) outLumaR = baseLumaR;
+        if (!temporalAffectsDimL.checked      || !temporalLeft.checked)  outDimL  = baseDimL;
+        if (!temporalAffectsDimR.checked      || !temporalRight.checked) outDimR  = baseDimR;
+
+        if (!lumaState.running) {
+          if (temporalAffectsBrightenL.checked && temporalLeft.checked) outLumaL = 0.0;
+          if (temporalAffectsBrightenR.checked && temporalRight.checked) outLumaR = 0.0;
+          if (temporalAffectsDimL.checked && temporalLeft.checked) outDimL = 0.0;
+          if (temporalAffectsDimR.checked && temporalRight.checked) outDimR = 0.0;
+        }
+      }
+
+      leftMat.uniforms.lumaGain.value   = outLumaL;
+      rightMat.uniforms.lumaGain.value  = outLumaR;
+      leftMat.uniforms.dimAmount.value  = outDimL;
+      rightMat.uniforms.dimAmount.value = outDimR;
+    }
+
+    function setLed(active) {
+      hudLed.style.background = active ? '#6aff81' : '#555';
+      hudLed.style.boxShadow = active ? '0 0 10px rgba(120,255,150,0.8)' : '0 0 6px rgba(0,0,0,0.6)';
+      hudTemporal.textContent = active ? '자극 중' : (lumaState.running ? '휴지' : '정지');
+    }
+
+    function stepTemporal() {
+      const onMs = Math.max(0, (parseFloat(stimOnSec.value)||0) * 1000);
+      const offMs = Math.max(0, (parseFloat(stimPauseSec.value)||0) * 1000);
+      const nextDelay = (lumaState.phase === 'stim') ? (onMs || 16) : (offMs || 16);
+      lumaState.phase = (lumaState.phase === 'stim') ? 'pause' : 'stim';
+      setLed(lumaState.phase === 'stim');
+      applyLumaDim();
+      lumaState.timer = setTimeout(stepTemporal, nextDelay);
+    }
+
+    function startTemporal() {
+      if (!temporalEnable.checked || lumaState.running) return;
+      lumaState.running = true;
+      lumaState.phase = 'stim';
+      setLed(true);
+      applyLumaDim();
+      const onMs = Math.max(0, (parseFloat(stimOnSec.value)||0) * 1000);
+      lumaState.timer = setTimeout(stepTemporal, onMs || 16);
+    }
+    function stopTemporal() {
+      lumaState.running = false;
+      if (lumaState.timer) { clearTimeout(lumaState.timer); lumaState.timer = 0; }
+      lumaState.phase = 'pause';
+      setLed(false);
+      applyLumaDim();
+    }
+    function restartTemporal(){ stopTemporal(); startTemporal(); }
+
+    [lumaL,lumaR,dimL,dimR].forEach(el => el.addEventListener('input', applyLumaDim));
+    [sharpL, sharpR].forEach(el => el.addEventListener('input', applySharpen));
+    [temporalEnable,temporalLeft,temporalRight,
+     temporalAffectsBrightenL,temporalAffectsDimL,
+     temporalAffectsBrightenR,temporalAffectsDimR].forEach(el => el.addEventListener('change', applyLumaDim));
+    [stimOnSec,stimPauseSec].forEach(el => el.addEventListener('input', ()=>{ if (lumaState.running) restartTemporal(); }));
+
+    temporalStartBtn.addEventListener('click', startTemporal);
+    temporalStopBtn.addEventListener('click', stopTemporal);
+
+    /* ---------- Init ---------- */
+    function initAll(){
+      setPCSplitPositions();
+      updateScaleUI();
+      applyUV();
+      applyGlobalDepth();
+      applyFov();
+      applyVRYOffset();
+      applyVRDistance();
+      applyEV();
+      useParallax.checked = false; applyUV();
+      applySharpen();
+      applyLumaDim();
+      setLed(false);
+      setPCSplit(); // 기본은 PC 분할 렌더 (스플릿 프리뷰 활성화)
+    }
+    initAll();
+
+  } catch (e) { showFatal(e.message || String(e)); }
+})();
+</script>
+</body>
+</html>
